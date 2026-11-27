@@ -26,7 +26,7 @@ A **retrieval-augmented generation chatbot** built to answer questions grounded 
 | Processing | Document extraction, chunking and metadata |
 | Indexing | ChromaDB dense vectors + BM25 lexical index |
 | Ranking | Hybrid retrieval, RRF fusion and reranking |
-| Generation | Local Ollama model |
+| Generation | Local Ollama model (with offline fallback) |
 | Interface | FastAPI routes + a lightweight built-in web UI |
 
 ## Architecture
@@ -34,7 +34,7 @@ A **retrieval-augmented generation chatbot** built to answer questions grounded 
 ```mermaid
 flowchart TD
     D["PDF / text corpus"] --> I["Extraction + chunking"]
-    I --> E["Sentence embeddings"]
+    I --> E["Sentence embeddings (BGE-large)"]
     E --> V["Chroma vector index"]
     I --> B["BM25 index"]
     U["Question from browser"] --> A["FastAPI /chat"]
@@ -44,61 +44,118 @@ flowchart TD
     H --> F["Reciprocal Rank Fusion"]
     F --> R["Cross-encoder reranker"]
     R --> O["Ollama model + grounded prompt"]
-    O --> S["Streamed answer"]
+    O --> S["Streamed answer (SSE)"]
     S --> U
 ```
 
+## Key Features
+
+- **Hybrid Retrieval**: Combines BM25Okapi lexical retrieval with dense vector embeddings (`BAAI/bge-large-en-v1.5`) stored in ChromaDB.
+- **Reciprocal Rank Fusion (RRF)**: Ranks candidates dynamically ($k=60$) without artificial score normalization.
+- **Cross-Encoder Reranking**: Applies `BAAI/bge-reranker-v2-m3` to top candidates with confidence filtering to prevent hallucinations.
+- **Structure-Aware Chunking**: Respects Markdown and PDF headers, inserting breadcrumbs (`[Section > Subsection]`) into chunk metadata.
+- **Streaming over SSE**: Real-time token delivery via Server-Sent Events with structured citation metadata.
+- **Graceful Degradation**: If the local Ollama backend is offline, the system safely falls back to streaming grounded extracted passages and citation cards.
+- **Production Observability**: Structured JSON logging (`structlog`), token-bucket rate limiting, and component health monitoring (`/health`).
+
 ## Quick start
 
-**Requirements:** Python 3.11+, Ollama, and model files available locally. A first run may download embeddings/reranker weights.
+**Requirements:** Python 3.11+, Ollama (optional for full generation). A first run will cache embeddings/reranker weights locally.
 
+### 1. Clone & Setup Environment
 ```bash
 git clone https://github.com/FaizanAKhan786/production-rag-chatbot.git
 cd production-rag-chatbot
 python -m venv .venv
-source .venv/bin/activate    # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+
+# On Windows:
+.\.venv\Scripts\activate
+# On Linux/macOS:
+source .venv/bin/activate
+
+pip install -r requirements.txt
+pip install -e .
 cp .env.example .env
-ollama pull qwen2.5:14b
 ```
 
-Create a corpus directory, add documents you are permitted to process, and index them:
-
+### 2. (Optional) Run Ollama
 ```bash
-mkdir -p data/corpus
-python scripts/ingest.py --corpus-dir data/corpus
-uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
+ollama run qwen2.5:14b
 ```
 
-Launch [the local browser UI](http://localhost:8000) or inspect [FastAPI docs](http://localhost:8000/docs). Ollama must be running separately. The default model requires significant RAM; adapt your configuration for smaller hardware.
+### 3. Ingest Documents
+Place PDFs, Markdown, or text files into `data/corpus/` and index:
+```bash
+python scripts/ingest.py --corpus-dir data/corpus
+```
+
+### 4. Launch Server
+- **On Windows**: Double-click `run_server.bat` or run:
+  ```powershell
+  .\run_server.ps1
+  ```
+- **Manual Launch**:
+  ```bash
+  uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+  ```
+
+Open the UI in your browser at [http://localhost:8000](http://localhost:8000).
+
+## Docker Deployment
+
+Run the complete stack (app + Ollama) using Docker Compose:
+```bash
+docker compose up --build
+```
 
 ## Evaluation and tests
 
 ```bash
-pytest -q
-python scripts/run_eval.py --help
+# Run unit and integration tests
+pytest tests/ -v
+
+# Run held-out evaluation benchmark
+python scripts/run_eval.py --no-llm
 ```
 
-The evaluation and retrieval utilities are in [`src/eval/`](src/eval/) and [`scripts/`](scripts/). This README does **not** claim independently measured accuracy, production uptime or a successful live deployment.
+The evaluation and retrieval utilities are in [`src/eval/`](src/eval/) and [`scripts/`](scripts/).
 
-## Project map
+## API Endpoints
 
-| Path | Description |
-| --- | --- |
-| [`src/ingestion/`](src/ingestion/) | Extraction and chunking |
-| [`src/retrieval/`](src/retrieval/) | Indexes, hybrid search and reranker |
-| [`src/llm/`](src/llm/) | Ollama integration |
-| [`src/api/`](src/api/) | HTTP API and streaming routes |
-| [`static/`](static/) | Browser interface |
-| [`tests/`](tests/) | Test suite |
-| [`.env.example`](.env.example) | Config reference |
+- `GET /`: Serves the vanilla HTML/CSS/JS chat UI.
+- `GET /health`: Component health check (ChromaDB, BM25, Reranker, LLM).
+- `POST /chat`: SSE streaming chat endpoint with input validation and rate limiting.
 
-## Boundaries
+## Project Structure
 
-The project is intended for **self-hosted experimentation and engineering demonstration**. Adding documents does not guarantee accurate answers; inspect citations and evaluate retrieval quality for your use case. Avoid uploading sensitive documents to an unreviewed environment.
+```
+├── .env.example              # Environment variables template
+├── Dockerfile                # Multi-stage production container
+├── docker-compose.yml        # App + Ollama deployment
+├── pyproject.toml            # Project metadata and dependencies
+├── requirements.txt          # Locked dependencies
+├── run_server.bat / .ps1     # Quick launcher scripts
+├── scripts/
+│   ├── ingest.py             # Corpus indexing CLI
+│   ├── test_retrieval.py     # Retrieval pipeline sanity check
+│   └── run_eval.py           # Benchmark evaluation harness
+├── src/
+│   ├── api/                  # FastAPI app, routes, schemas, middleware
+│   ├── ingestion/            # Loaders, chunker, embedder, pipeline
+│   ├── retrieval/            # BM25, VectorStore, Hybrid, Reranker
+│   ├── llm/                  # Client abstraction, prompt template, streaming
+│   └── eval/                 # Metrics, benchmark harness, test fixtures
+├── static/                   # Pure HTML/CSS/JS frontend UI
+└── tests/                    # Pytest unit and integration test suite
+```
 
-## Verification & benchmark protocol
+## Boundaries & Verification
 
-[Read the reproducible test and evaluation guide](docs/QUALITY.md). It documents the current automated checks, commands for model-dependent evaluations, and what results **do not** establish.
+The project is intended for **self-hosted experimentation and engineering demonstration**. Adding documents does not guarantee accurate answers; inspect citations and evaluate retrieval quality for your use case.
 
-[Issues](https://github.com/FaizanAKhan786/production-rag-chatbot/issues) · [GitHub profile](https://github.com/FaizanAKhan786)
+- [Verification & Benchmark Protocol](docs/QUALITY.md): Reproducible test and evaluation guide.
+- [Issues](https://github.com/FaizanAKhan786/production-rag-chatbot/issues) · [GitHub profile](https://github.com/FaizanAKhan786)
+
+## License
+
+MIT License.
