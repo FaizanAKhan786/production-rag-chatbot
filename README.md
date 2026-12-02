@@ -54,6 +54,7 @@ flowchart TD
 - **Reciprocal Rank Fusion (RRF)**: Ranks candidates dynamically ($k=60$) without artificial score normalization.
 - **Cross-Encoder Reranking**: Applies `BAAI/bge-reranker-v2-m3` to top candidates with confidence filtering to prevent hallucinations.
 - **Structure-Aware Chunking**: Respects Markdown and PDF headers, inserting breadcrumbs (`[Section > Subsection]`) into chunk metadata.
+- **Multi-Turn Memory & Query Rewriting**: Persists chat sessions in SQLite and rewrites follow-up queries into standalone search queries before retrieval.
 - **Streaming over SSE**: Real-time token delivery via Server-Sent Events with structured citation metadata.
 - **Graceful Degradation**: If the local Ollama backend is offline, the system safely falls back to streaming grounded extracted passages and citation cards.
 - **Production Observability**: Structured JSON logging (`structlog`), token-bucket rate limiting, and component health monitoring (`/health`).
@@ -124,7 +125,10 @@ The evaluation and retrieval utilities are in [`src/eval/`](src/eval/) and [`scr
 
 - `GET /`: Serves the vanilla HTML/CSS/JS chat UI.
 - `GET /health`: Component health check (ChromaDB, BM25, Reranker, LLM).
-- `POST /chat`: SSE streaming chat endpoint with input validation and rate limiting.
+- `POST /chat`: Multi-turn SSE streaming chat endpoint with conversational query rewriting, input validation, and rate limiting.
+- `GET /sessions`: List saved multi-turn chat sessions.
+- `GET /sessions/{session_id}`: Retrieve message history and citations for a session.
+- `DELETE /sessions/{session_id}`: Delete a saved session.
 
 ## Project Structure
 

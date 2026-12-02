@@ -6,6 +6,7 @@ from pathlib import Path
 # Ensure testing environment variables are set before imports
 os.environ["CHROMA_PERSIST_DIR"] = "./data/test_chroma_db"
 os.environ["CHROMA_COLLECTION"] = "test_collection"
+os.environ["SESSION_DB_PATH"] = "./data/test_sessions.db"
 os.environ["EMBEDDING_DEVICE"] = "cpu"
 os.environ["RERANKER_DEVICE"] = "cpu"
 os.environ["RATE_LIMIT_RPM"] = "100"

@@ -1,13 +1,32 @@
 """Pydantic schemas for the RAG chatbot API."""
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from src.config import settings
 
 
+class ChatTurn(BaseModel):
+    """Single historical conversation turn passed by client if stateless."""
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
+
+
 class ChatRequest(BaseModel):
     """Request payload for /chat."""
     query: str = Field(..., min_length=1, description="User query text")
+    session_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional conversation session ID for server-side multi-turn memory",
+    )
+    history: list[ChatTurn] = Field(
+        default_factory=list,
+        description="Optional explicit conversation history (used when session_id is omitted or empty)",
+    )
+    rewrite_query: Optional[bool] = Field(
+        default=None,
+        description="Override automatic conversational query rewriting",
+    )
 
     @field_validator("query")
     @classmethod
@@ -35,6 +54,40 @@ class ChatResponse(BaseModel):
     """Non-streaming response structure for /chat."""
     answer: str
     citations: list[Citation] = Field(default_factory=list)
+    session_id: Optional[str] = None
+    rewritten_query: Optional[str] = None
+
+
+class SessionSummary(BaseModel):
+    """Summary metadata for a stored chat session."""
+    session_id: str
+    title: str
+    message_count: int
+    created_at: str
+    updated_at: str
+
+
+class SessionListResponse(BaseModel):
+    """Response for listing sessions."""
+    sessions: list[SessionSummary] = Field(default_factory=list)
+
+
+class SessionMessage(BaseModel):
+    """Single stored message in a session."""
+    role: Literal["user", "assistant"]
+    content: str
+    rewritten_query: Optional[str] = None
+    citations: list[Citation] = Field(default_factory=list)
+    created_at: str
+
+
+class SessionDetailResponse(BaseModel):
+    """Full session details including message history."""
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list[SessionMessage] = Field(default_factory=list)
 
 
 class HealthComponent(BaseModel):

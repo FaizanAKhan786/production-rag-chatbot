@@ -100,22 +100,35 @@ def assemble_context(scored_chunks: list[dict]) -> str:
 def build_messages(
     query: str,
     context: str,
+    history: Optional[list[dict]] = None,
+    max_history_turns: int = 6,
 ) -> list[dict]:
-    """Build the message list for the LLM.
+    """Build the message list for the LLM, including bounded multi-turn history.
     
     Args:
-        query: User's question.
+        query: User's current question.
         context: Formatted context string from assemble_context().
+        history: Optional list of prior messages (dicts with 'role' and 'content').
+        max_history_turns: Maximum number of prior user/assistant turn pairs to include.
     
     Returns:
         List of message dicts for the LLM API.
     """
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(context=context)
-    
-    return [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": query},
-    ]
+    messages: list[dict] = [{"role": "system", "content": system_prompt}]
+
+    if history and max_history_turns > 0:
+        recent = history[-(max_history_turns * 2) :]
+        for msg in recent:
+            role = msg.get("role")
+            content = (msg.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                if len(content) > 1200:
+                    content = content[:1200] + "..."
+                messages.append({"role": role, "content": sanitize_chunk_text(content)})
+
+    messages.append({"role": "user", "content": query})
+    return messages
 
 
 def extract_citation_numbers(answer: str) -> list[int]:

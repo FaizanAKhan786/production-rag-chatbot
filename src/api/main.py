@@ -15,7 +15,9 @@ from src.retrieval.bm25_index import BM25Index
 from src.ingestion.embedder import ChunkEmbedder
 from src.retrieval.hybrid import HybridRetriever
 from src.retrieval.reranker import Reranker
+from src.retrieval.query_rewriter import QueryRewriter
 from src.llm.client import OllamaClient
+from src.llm.memory import ConversationStore
 
 logger = get_logger(__name__)
 
@@ -58,9 +60,11 @@ async def lifespan(app: FastAPI):
     )
     app.state.hybrid_retriever = hybrid_retriever
 
-    # 5. Initialize LLM Client
+    # 5. Initialize LLM Client, Query Rewriter, and Conversation Store
     llm_client = OllamaClient()
     app.state.llm_client = llm_client
+    app.state.query_rewriter = QueryRewriter(llm_client)
+    app.state.conversation_store = ConversationStore(settings.session_db_path)
 
     logger.info("service_startup_completed")
     yield

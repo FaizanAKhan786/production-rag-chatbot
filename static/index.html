@@ -9,14 +9,23 @@
 <body>
     <div class="app">
         <header class="header">
-            <h1>📚 RAG Research Assistant</h1>
-            <div class="status" id="status">Ready</div>
+            <div class="header-left">
+                <h1>📚 RAG Research Assistant</h1>
+                <div class="status" id="status">Ready</div>
+            </div>
+            <div class="header-controls">
+                <select id="sessionSelect" class="session-select" title="Switch conversation">
+                    <option value="">Current Chat</option>
+                </select>
+                <button id="newChatBtn" class="header-btn" title="Start a new multi-turn conversation">+ New Chat</button>
+                <button id="deleteChatBtn" class="header-btn header-btn-danger" title="Delete current conversation" style="display: none;">Delete</button>
+            </div>
         </header>
         
         <main class="chat-area" id="chatArea">
             <div class="welcome-message">
                 <h2>Welcome!</h2>
-                <p>Ask questions about the indexed research papers. I'll find relevant passages and cite my sources.</p>
+                <p>Ask multi-turn questions about the indexed research papers. Follow-up questions are automatically rewritten for context-aware retrieval and grounded citations.</p>
             </div>
         </main>
         
@@ -24,7 +33,7 @@
             <div class="input-wrapper">
                 <textarea 
                     id="queryInput" 
-                    placeholder="Ask a question about your documents..."
+                    placeholder="Ask a question or follow up on the previous answer..."
                     rows="1"
                     maxlength="1000"
                 ></textarea>
@@ -35,7 +44,7 @@
                     </svg>
                 </button>
             </div>
-            <div class="input-hint">Enter to send · Shift+Enter for newline</div>
+            <div class="input-hint">Enter to send · Shift+Enter for newline · Multi-turn memory enabled</div>
         </footer>
     </div>
     

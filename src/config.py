@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     api_port: int = 8000
     rate_limit_rpm: int = 30
     max_query_length: int = 1000
+
+    # Conversation & Query Rewriting
+    session_db_path: str = "./data/sessions.db"
+    max_history_turns: int = 6
+    enable_query_rewrite: bool = True
+    query_rewrite_timeout_s: float = 10.0
     
     # Logging
     log_level: str = "INFO"
