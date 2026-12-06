@@ -9,8 +9,12 @@ class Settings(BaseSettings):
     )
     
     # LLM
+    llm_provider: str = "ollama"  # "ollama" or "openai"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:14b"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
     
     # Embedding
     embedding_model: str = "BAAI/bge-large-en-v1.5"
@@ -35,6 +39,7 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 150
     corpus_dir: str = "./data/corpus"
+    max_upload_mb: int = 25
     
     # API
     api_host: str = "0.0.0.0"

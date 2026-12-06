@@ -10,7 +10,7 @@ from src.retrieval.bm25_index import BM25Index
 from src.ingestion.embedder import ChunkEmbedder
 from src.retrieval.hybrid import HybridRetriever
 from src.retrieval.reranker import Reranker
-from src.llm.client import OllamaClient
+from src.llm.client import create_llm_client
 from src.llm.prompting import assemble_context, build_messages
 from src.eval.metrics import recall_at_k, groundedness_keyword, compute_latency_stats
 from src.logging_config import get_logger
@@ -45,7 +45,7 @@ class EvaluationHarness:
             bm25_index=self.bm25_index,
             embedder=self.embedder,
         )
-        self.llm_client = OllamaClient() if run_generation else None
+        self.llm_client = create_llm_client() if run_generation else None
 
     def run(self) -> dict:
         """Executes evaluation across all test items."""

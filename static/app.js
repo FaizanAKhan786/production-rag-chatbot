@@ -1,8 +1,9 @@
-// RAG Chatbot - Multi-Turn Frontend Application
+// RAG Chatbot - Multi-Turn & Document-Aware Frontend Application
 // No framework, no dependencies
 
 const API_URL = '/chat';
 const SESSIONS_URL = '/sessions';
+const DOCUMENTS_URL = '/documents';
 const MAX_QUERY_LENGTH = 1000;
 const STORAGE_KEY = 'rag_active_session_id';
 
@@ -10,13 +11,125 @@ const STORAGE_KEY = 'rag_active_session_id';
 const chatArea = document.getElementById('chatArea');
 const queryInput = document.getElementById('queryInput');
 const sendBtn = document.getElementById('sendBtn');
+const stopBtn = document.getElementById('stopBtn');
 const statusEl = document.getElementById('status');
 const sessionSelect = document.getElementById('sessionSelect');
 const newChatBtn = document.getElementById('newChatBtn');
 const deleteChatBtn = document.getElementById('deleteChatBtn');
 
+// Knowledge base drawer elements
+const docsToggleBtn = document.getElementById('docsToggleBtn');
+const docsDrawer = document.getElementById('docsDrawer');
+const docsCloseBtn = document.getElementById('docsCloseBtn');
+const uploadZone = document.getElementById('uploadZone');
+const docUploadInput = document.getElementById('docUploadInput');
+const uploadStatus = document.getElementById('uploadStatus');
+const docsList = document.getElementById('docsList');
+const filterSummary = document.getElementById('filterSummary');
+const clearFilterBtn = document.getElementById('clearFilterBtn');
+
 let isStreaming = false;
+let activeAbortController = null;
 let currentSessionId = localStorage.getItem(STORAGE_KEY) || null;
+const selectedSources = new Set();
+
+// --- Safe Markdown & Inline Citation Rendering ---
+
+function escapeHtml(str) {
+    return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatInlineMarkdown(escapedLine) {
+    // Inline code first so formatting inside backticks is untouched
+    const codeTokens = [];
+    let out = escapedLine.replace(/`([^`]+)`/g, (_, code) => {
+        const idx = codeTokens.length;
+        codeTokens.push(`<code>${code}</code>`);
+        return `\u0000CODE${idx}\u0000`;
+    });
+
+    out = out
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/\[(\d+)\]/g, '<button type="button" class="inline-cite-btn" data-cite="$1">[$1]</button>');
+
+    return out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)]);
+}
+
+function renderMarkdownSafe(rawText) {
+    if (!rawText) return '';
+    const escaped = escapeHtml(rawText);
+
+    // Extract fenced code blocks safely
+    const blocks = [];
+    const withPlaceholders = escaped.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+        const idx = blocks.length;
+        blocks.push(`<pre><code>${code.replace(/\n$/, '')}</code></pre>`);
+        return `\n\u0000BLOCK${idx}\u0000\n`;
+    });
+
+    const lines = withPlaceholders.split('\n');
+    const htmlParts = [];
+    let inUl = false;
+    let inOl = false;
+
+    const closeLists = () => {
+        if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+        if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+    };
+
+    for (const line of lines) {
+        const trimmed = line.trim();
+        const blockMatch = trimmed.match(/^\u0000BLOCK(\d+)\u0000$/);
+        if (blockMatch) {
+            closeLists();
+            htmlParts.push(blocks[Number(blockMatch[1])]);
+            continue;
+        }
+        if (!trimmed) {
+            closeLists();
+            continue;
+        }
+        if (trimmed.startsWith('### ')) {
+            closeLists();
+            htmlParts.push(`<h3>${formatInlineMarkdown(trimmed.slice(4))}</h3>`);
+        } else if (trimmed.startsWith('## ')) {
+            closeLists();
+            htmlParts.push(`<h2>${formatInlineMarkdown(trimmed.slice(3))}</h2>`);
+        } else if (trimmed.startsWith('# ')) {
+            closeLists();
+            htmlParts.push(`<h1>${formatInlineMarkdown(trimmed.slice(2))}</h1>`);
+        } else if (trimmed.startsWith('&gt; ')) {
+            closeLists();
+            htmlParts.push(`<blockquote>${formatInlineMarkdown(trimmed.slice(5))}</blockquote>`);
+        } else if (/^[-*]\s+/.test(trimmed)) {
+            if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+            if (!inUl) { htmlParts.push('<ul>'); inUl = true; }
+            htmlParts.push(`<li>${formatInlineMarkdown(trimmed.replace(/^[-*]\s+/, ''))}</li>`);
+        } else if (/^\d+\.\s+/.test(trimmed)) {
+            if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+            if (!inOl) { htmlParts.push('<ol>'); inOl = true; }
+            htmlParts.push(`<li>${formatInlineMarkdown(trimmed.replace(/^\d+\.\s+/, ''))}</li>`);
+        } else {
+            closeLists();
+            htmlParts.push(`<p>${formatInlineMarkdown(trimmed)}</p>`);
+        }
+    }
+    closeLists();
+    return htmlParts.join('');
+}
+
+function setFormattedAnswer(msgEl, rawText) {
+    const textEl = msgEl.querySelector('.message-text');
+    msgEl._rawText = rawText;
+    textEl.innerHTML = renderMarkdownSafe(rawText);
+    scrollToBottom();
+}
 
 // --- Message rendering ---
 
@@ -25,7 +138,7 @@ function createWelcomeElement() {
     welcome.className = 'welcome-message';
     welcome.innerHTML = `
         <h2>Welcome!</h2>
-        <p>Ask multi-turn questions about the indexed research papers. Follow-up questions are automatically rewritten for context-aware retrieval and grounded citations.</p>
+        <p>Ask multi-turn questions about the indexed research papers. Upload PDF/Markdown files via <strong>📄 Docs</strong> or scope queries to specific sources.</p>
     `;
     return welcome;
 }
@@ -38,6 +151,8 @@ function createMessageElement(role, content = '') {
     bubble.className = 'bubble';
     
     if (role === 'assistant') {
+        msg._rawText = content;
+
         const rewriteEl = document.createElement('div');
         rewriteEl.className = 'rewrite-badge';
         rewriteEl.style.display = 'none';
@@ -45,13 +160,40 @@ function createMessageElement(role, content = '') {
 
         const textEl = document.createElement('div');
         textEl.className = 'message-text';
-        textEl.textContent = content;
+        textEl.innerHTML = content ? renderMarkdownSafe(content) : '';
         bubble.appendChild(textEl);
+
+        // Delegate inline citation badge clicks to expand and highlight matching source card
+        textEl.addEventListener('click', (e) => {
+            const btn = e.target.closest('.inline-cite-btn');
+            if (!btn) return;
+            const citeNum = btn.getAttribute('data-cite');
+            const container = msg.querySelector('.citations-container');
+            if (!container) return;
+            const list = container.querySelector('.citations-list');
+            const toggle = container.querySelector('.citations-toggle');
+            if (list && !list.classList.contains('expanded')) {
+                list.classList.add('expanded');
+                if (toggle) toggle.classList.add('expanded');
+            }
+            const cards = container.querySelectorAll('.citation-card');
+            cards.forEach((c) => c.classList.remove('highlighted'));
+            const target = container.querySelector(`.citation-card[data-cite="${citeNum}"]`);
+            if (target) {
+                target.classList.add('highlighted');
+                target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        });
         
         const citationsEl = document.createElement('div');
         citationsEl.className = 'citations-container';
         citationsEl.style.display = 'none';
         bubble.appendChild(citationsEl);
+
+        const timingsEl = document.createElement('div');
+        timingsEl.className = 'timings-bar';
+        timingsEl.style.display = 'none';
+        bubble.appendChild(timingsEl);
     } else {
         bubble.textContent = content;
     }
@@ -91,13 +233,8 @@ function showRewrittenQuery(msgEl, rewrittenQuery) {
 }
 
 function appendToken(msgEl, token) {
-    const textEl = msgEl.querySelector('.message-text');
-    const dots = textEl.querySelector('.loading-dots');
-    if (dots) {
-        textEl.textContent = '';
-    }
-    textEl.textContent += token;
-    scrollToBottom();
+    const nextText = (msgEl._rawText || '') + token;
+    setFormattedAnswer(msgEl, nextText);
 }
 
 function renderCitations(msgEl, citations) {
@@ -123,6 +260,7 @@ function renderCitations(msgEl, citations) {
     for (const cite of citations) {
         const card = document.createElement('div');
         card.className = 'citation-card';
+        card.setAttribute('data-cite', String(cite.citation_number));
         
         const title = document.createElement('div');
         title.className = 'citation-title';
@@ -155,6 +293,29 @@ function renderCitations(msgEl, citations) {
     container.appendChild(list);
 }
 
+function renderTimings(msgEl, timings) {
+    if (!timings) return;
+    const bar = msgEl.querySelector('.timings-bar');
+    if (!bar) return;
+    const parts = [];
+    if (typeof timings.rewrite_ms === 'number' && timings.rewrite_ms > 0) {
+        parts.push(`rewrite ${timings.rewrite_ms}ms`);
+    }
+    if (typeof timings.retrieval_ms === 'number') {
+        parts.push(`retrieval ${timings.retrieval_ms}ms`);
+    }
+    if (typeof timings.rerank_ms === 'number') {
+        parts.push(`rerank ${timings.rerank_ms}ms`);
+    }
+    if (typeof timings.llm_total_ms === 'number') {
+        parts.push(`llm ${timings.llm_total_ms}ms`);
+    }
+    if (parts.length > 0) {
+        bar.textContent = `⏱️ ${parts.join(' · ')}`;
+        bar.style.display = 'block';
+    }
+}
+
 function showError(msgEl, errorMsg) {
     const textEl = msgEl.querySelector('.message-text');
     textEl.textContent = '';
@@ -164,6 +325,133 @@ function showError(msgEl, errorMsg) {
 
 function scrollToBottom() {
     chatArea.scrollTop = chatArea.scrollHeight;
+}
+
+// --- Knowledge Base / Documents Management ---
+
+function updateFilterSummary() {
+    if (selectedSources.size === 0) {
+        filterSummary.textContent = 'Searching all documents';
+        clearFilterBtn.style.display = 'none';
+    } else {
+        filterSummary.textContent = `Filtering: ${selectedSources.size} doc${selectedSources.size > 1 ? 's' : ''}`;
+        clearFilterBtn.style.display = 'inline';
+    }
+}
+
+async function refreshDocuments() {
+    try {
+        const res = await fetch(DOCUMENTS_URL);
+        if (!res.ok) return;
+        const data = await res.json();
+        const docs = data.documents || [];
+        docsToggleBtn.textContent = `📄 Docs (${docs.length})`;
+
+        const availableNames = new Set(docs.map((d) => d.source_file));
+        for (const s of Array.from(selectedSources)) {
+            if (!availableNames.has(s)) selectedSources.delete(s);
+        }
+        updateFilterSummary();
+
+        docsList.innerHTML = '';
+        if (docs.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'docs-empty';
+            empty.textContent = 'No documents indexed yet. Upload a PDF, MD, or TXT file above.';
+            docsList.appendChild(empty);
+            return;
+        }
+
+        for (const doc of docs) {
+            const item = document.createElement('div');
+            item.className = 'doc-item';
+
+            const label = document.createElement('label');
+            label.className = 'doc-item-main';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = selectedSources.has(doc.source_file);
+            cb.onchange = () => {
+                if (cb.checked) selectedSources.add(doc.source_file);
+                else selectedSources.delete(doc.source_file);
+                updateFilterSummary();
+            };
+
+            const info = document.createElement('div');
+            info.className = 'doc-item-info';
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'doc-item-name';
+            nameEl.textContent = doc.source_file;
+
+            const metaEl = document.createElement('span');
+            metaEl.className = 'doc-item-meta';
+            metaEl.textContent = `${doc.chunk_count} chunk${doc.chunk_count === 1 ? '' : 's'}`;
+
+            info.appendChild(nameEl);
+            info.appendChild(metaEl);
+            label.appendChild(cb);
+            label.appendChild(info);
+
+            const delBtn = document.createElement('button');
+            delBtn.className = 'doc-delete-btn';
+            delBtn.title = `Delete ${doc.source_file}`;
+            delBtn.textContent = '🗑';
+            delBtn.onclick = () => deleteDocumentByHash(doc.file_hash, doc.source_file);
+
+            item.appendChild(label);
+            item.appendChild(delBtn);
+            docsList.appendChild(item);
+        }
+    } catch (e) {
+        console.error('Failed to load documents:', e);
+    }
+}
+
+async function uploadDocumentFile(file) {
+    if (!file) return;
+    uploadStatus.textContent = `Indexing ${file.name}...`;
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+        const res = await fetch(`${DOCUMENTS_URL}/upload`, {
+            method: 'POST',
+            body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.detail || `Upload failed (${res.status})`);
+        }
+        uploadStatus.textContent =
+            data.status === 'already_indexed'
+                ? `${data.file_name} already indexed.`
+                : `Indexed ${data.chunks_added} chunks from ${data.file_name}.`;
+        await refreshDocuments();
+    } catch (err) {
+        uploadStatus.textContent = `Error: ${err.message}`;
+    } finally {
+        docUploadInput.value = '';
+    }
+}
+
+async function deleteDocumentByHash(fileHash, fileName) {
+    if (!confirm(`Remove "${fileName}" from the search index?`)) return;
+    uploadStatus.textContent = `Removing ${fileName}...`;
+    try {
+        const res = await fetch(`${DOCUMENTS_URL}/${encodeURIComponent(fileHash)}`, {
+            method: 'DELETE',
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.detail || `Delete failed (${res.status})`);
+        }
+        uploadStatus.textContent = `Removed ${fileName}.`;
+        await refreshDocuments();
+    } catch (err) {
+        uploadStatus.textContent = `Error: ${err.message}`;
+    }
 }
 
 // --- Session Management ---
@@ -242,7 +530,7 @@ async function loadSession(sessionId) {
                     showRewrittenQuery(msgEl, pendingRewrite);
                     pendingRewrite = null;
                 }
-                msgEl.querySelector('.message-text').textContent = msg.content;
+                setFormattedAnswer(msgEl, msg.content);
                 renderCitations(msgEl, msg.citations || []);
             }
         }
@@ -297,6 +585,7 @@ function handleSseEvent(assistantMsg, eventType, data) {
                 setActiveSession(doneData.session_id);
             }
             renderCitations(assistantMsg, doneData.citations);
+            renderTimings(assistantMsg, doneData.timings);
 
             if (doneData.no_context) {
                 assistantMsg.querySelector('.bubble').classList.add('no-context');
@@ -323,8 +612,10 @@ async function sendQuery(query) {
     }
     
     isStreaming = true;
+    activeAbortController = new AbortController();
     setStatus('Thinking...');
     sendBtn.disabled = true;
+    stopBtn.style.display = 'flex';
     queryInput.disabled = true;
     
     addUserMessage(query);
@@ -334,9 +625,11 @@ async function sendQuery(query) {
         const response = await fetch(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: activeAbortController.signal,
             body: JSON.stringify({
                 query: query,
                 session_id: currentSessionId,
+                source_filter: Array.from(selectedSources),
             }),
         });
         
@@ -387,12 +680,19 @@ async function sendQuery(query) {
         await refreshSessions();
         
     } catch (error) {
-        console.error('Chat error:', error);
-        showError(assistantMsg, error.message || 'Failed to connect to server.');
-        setStatus('Error');
+        if (error.name === 'AbortError') {
+            appendToken(assistantMsg, '\n\n*[Generation stopped]*');
+            setStatus('Ready');
+        } else {
+            console.error('Chat error:', error);
+            showError(assistantMsg, error.message || 'Failed to connect to server.');
+            setStatus('Error');
+        }
     } finally {
         isStreaming = false;
+        activeAbortController = null;
         sendBtn.disabled = false;
+        stopBtn.style.display = 'none';
         queryInput.disabled = false;
         queryInput.focus();
     }
@@ -418,6 +718,12 @@ sendBtn.addEventListener('click', () => {
     autoResize();
 });
 
+stopBtn.addEventListener('click', () => {
+    if (activeAbortController) {
+        activeAbortController.abort();
+    }
+});
+
 queryInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -434,11 +740,47 @@ sessionSelect.addEventListener('change', (e) => {
     loadSession(e.target.value);
 });
 
-// Initialize sessions on load
+docsToggleBtn.addEventListener('click', () => {
+    const isOpen = docsDrawer.classList.toggle('open');
+    docsDrawer.setAttribute('aria-hidden', String(!isOpen));
+});
+
+docsCloseBtn.addEventListener('click', () => {
+    docsDrawer.classList.remove('open');
+    docsDrawer.setAttribute('aria-hidden', 'true');
+});
+
+clearFilterBtn.addEventListener('click', () => {
+    selectedSources.clear();
+    refreshDocuments();
+});
+
+uploadZone.addEventListener('click', () => docUploadInput.click());
+docUploadInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+        uploadDocumentFile(e.target.files[0]);
+    }
+});
+uploadZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    uploadZone.classList.add('drag-over');
+});
+uploadZone.addEventListener('dragleave', () => {
+    uploadZone.classList.remove('drag-over');
+});
+uploadZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('drag-over');
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        uploadDocumentFile(e.dataTransfer.files[0]);
+    }
+});
+
+// Initialize sessions & documents on load
 (async function init() {
     if (currentSessionId) {
         await loadSession(currentSessionId);
     }
-    await refreshSessions();
+    await Promise.all([refreshSessions(), refreshDocuments()]);
     queryInput.focus();
 })();

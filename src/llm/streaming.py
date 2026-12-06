@@ -112,7 +112,8 @@ async def stream_rag_response(
         }
 
     except Exception as e:
-        logger.warning("llm_offline_fallback", error=str(e), error_type=type(e).__name__)
+        provider = getattr(llm_client, "provider_name", "ollama")
+        logger.warning("llm_offline_fallback", provider=provider, error=str(e), error_type=type(e).__name__)
 
         offline_parts = [
             "⚠️ **LLM Backend Offline**: The local Ollama service at `"

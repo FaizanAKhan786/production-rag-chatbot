@@ -16,6 +16,7 @@ dependencies = [
     "httpx",
     "structlog",
     "python-dotenv",
+    "python-multipart",
     "numpy"
 ]
 

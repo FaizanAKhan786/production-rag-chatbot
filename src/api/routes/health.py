@@ -60,10 +60,11 @@ async def health_check(request: Request) -> HealthResponse:
     # 4. Check LLM Backend
     try:
         llm_ok = await state.llm_client.health_check() if hasattr(state, "llm_client") else False
+        provider = getattr(getattr(state, "llm_client", None), "provider_name", "ollama")
         if llm_ok:
-            components["llm_backend"] = HealthComponent(status="healthy", detail="Ollama reachable")
+            components["llm_backend"] = HealthComponent(status="healthy", detail=f"{provider} reachable")
         else:
-            components["llm_backend"] = HealthComponent(status="unhealthy", detail="Ollama unreachable")
+            components["llm_backend"] = HealthComponent(status="unhealthy", detail=f"{provider} unreachable")
             is_healthy = False
     except Exception as e:
         logger.error("llm_health_failed", error=str(e))

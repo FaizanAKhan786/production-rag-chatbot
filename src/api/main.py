@@ -1,4 +1,5 @@
 """FastAPI main application entrypoint for RAG Chatbot."""
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
@@ -9,14 +10,14 @@ from fastapi.responses import FileResponse
 from src.config import settings
 from src.logging_config import setup_logging, get_logger
 from src.api.middleware import RequestContextMiddleware
-from src.api.routes import health, chat
+from src.api.routes import health, chat, documents
 from src.retrieval.vector_store import VectorStore
 from src.retrieval.bm25_index import BM25Index
 from src.ingestion.embedder import ChunkEmbedder
 from src.retrieval.hybrid import HybridRetriever
 from src.retrieval.reranker import Reranker
 from src.retrieval.query_rewriter import QueryRewriter
-from src.llm.client import OllamaClient
+from src.llm.client import create_llm_client
 from src.llm.memory import ConversationStore
 
 logger = get_logger(__name__)
@@ -60,11 +61,12 @@ async def lifespan(app: FastAPI):
     )
     app.state.hybrid_retriever = hybrid_retriever
 
-    # 5. Initialize LLM Client, Query Rewriter, and Conversation Store
-    llm_client = OllamaClient()
+    # 5. Initialize LLM Client, Query Rewriter, Conversation Store, and Index Lock
+    llm_client = create_llm_client()
     app.state.llm_client = llm_client
     app.state.query_rewriter = QueryRewriter(llm_client)
     app.state.conversation_store = ConversationStore(settings.session_db_path)
+    app.state.index_lock = asyncio.Lock()
 
     logger.info("service_startup_completed")
     yield
@@ -94,6 +96,7 @@ app.add_middleware(RequestContextMiddleware)
 # Routes
 app.include_router(health.router)
 app.include_router(chat.router)
+app.include_router(documents.router)
 
 # Static files and UI
 static_dir = Path(__file__).resolve().parent.parent.parent / "static"

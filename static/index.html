@@ -14,6 +14,7 @@
                 <div class="status" id="status">Ready</div>
             </div>
             <div class="header-controls">
+                <button id="docsToggleBtn" class="header-btn header-btn-secondary" title="Manage indexed documents and search filters">📄 Docs (0)</button>
                 <select id="sessionSelect" class="session-select" title="Switch conversation">
                     <option value="">Current Chat</option>
                 </select>
@@ -21,31 +22,61 @@
                 <button id="deleteChatBtn" class="header-btn header-btn-danger" title="Delete current conversation" style="display: none;">Delete</button>
             </div>
         </header>
-        
-        <main class="chat-area" id="chatArea">
-            <div class="welcome-message">
-                <h2>Welcome!</h2>
-                <p>Ask multi-turn questions about the indexed research papers. Follow-up questions are automatically rewritten for context-aware retrieval and grounded citations.</p>
+
+        <div class="app-body">
+            <aside class="docs-drawer" id="docsDrawer" aria-hidden="true">
+                <div class="docs-header">
+                    <h2>Knowledge Base</h2>
+                    <button id="docsCloseBtn" class="icon-btn" title="Close panel">✕</button>
+                </div>
+
+                <div class="upload-zone" id="uploadZone">
+                    <input type="file" id="docUploadInput" accept=".pdf,.md,.markdown,.txt" hidden>
+                    <div class="upload-prompt">
+                        <strong>Upload Document</strong>
+                        <span>Drop PDF, MD, or TXT here, or click to browse</span>
+                    </div>
+                    <div class="upload-status" id="uploadStatus"></div>
+                </div>
+
+                <div class="filter-bar">
+                    <span id="filterSummary">Searching all documents</span>
+                    <button id="clearFilterBtn" class="link-btn" style="display: none;">Clear filter</button>
+                </div>
+
+                <div class="docs-list" id="docsList">
+                    <div class="docs-empty">Loading documents...</div>
+                </div>
+            </aside>
+
+            <div class="chat-container">
+                <main class="chat-area" id="chatArea">
+                    <div class="welcome-message">
+                        <h2>Welcome!</h2>
+                        <p>Ask multi-turn questions about the indexed research papers. Follow-up questions are automatically rewritten for context-aware retrieval and grounded citations.</p>
+                    </div>
+                </main>
+                
+                <footer class="input-area">
+                    <div class="input-wrapper">
+                        <textarea 
+                            id="queryInput" 
+                            placeholder="Ask a question or follow up on the previous answer..."
+                            rows="1"
+                            maxlength="1000"
+                        ></textarea>
+                        <button id="stopBtn" class="stop-btn" title="Stop generating" style="display: none;">■</button>
+                        <button id="sendBtn" title="Send (Enter)">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M22 2L11 13"/>
+                                <path d="M22 2L15 22L11 13L2 9L22 2Z"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="input-hint">Enter to send · Shift+Enter for newline · Multi-turn memory enabled</div>
+                </footer>
             </div>
-        </main>
-        
-        <footer class="input-area">
-            <div class="input-wrapper">
-                <textarea 
-                    id="queryInput" 
-                    placeholder="Ask a question or follow up on the previous answer..."
-                    rows="1"
-                    maxlength="1000"
-                ></textarea>
-                <button id="sendBtn" title="Send (Enter)">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M22 2L11 13"/>
-                        <path d="M22 2L15 22L11 13L2 9L22 2Z"/>
-                    </svg>
-                </button>
-            </div>
-            <div class="input-hint">Enter to send · Shift+Enter for newline · Multi-turn memory enabled</div>
-        </footer>
+        </div>
     </div>
     
     <script src="/static/app.js"></script>

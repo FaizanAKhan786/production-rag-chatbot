@@ -61,8 +61,13 @@ async def chat_endpoint(request: Request, body: ChatRequest):
 
         # Step 1: Hybrid Retrieval (offloaded so event loop stays non-blocking)
         t_retrieval_start = time.perf_counter()
+        source_filter = [s for s in body.source_filter if s] or None
         try:
-            candidates = await asyncio.to_thread(state.hybrid_retriever.retrieve, search_query)
+            candidates = await asyncio.to_thread(
+                state.hybrid_retriever.retrieve,
+                search_query,
+                source_filter=source_filter,
+            )
         except Exception as e:
             logger.error("retrieval_failed", error=str(e))
             candidates = []

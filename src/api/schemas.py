@@ -27,6 +27,11 @@ class ChatRequest(BaseModel):
         default=None,
         description="Override automatic conversational query rewriting",
     )
+    source_filter: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description="Optional list of source filenames to scope hybrid retrieval",
+    )
 
     @field_validator("query")
     @classmethod
@@ -100,3 +105,34 @@ class HealthResponse(BaseModel):
     """Overall system health status."""
     status: str  # "ok" | "degraded" | "unhealthy"
     components: dict[str, HealthComponent]
+
+
+class DocumentSummary(BaseModel):
+    """Summary of an indexed document in the corpus."""
+    file_hash: str
+    source_file: str
+    chunk_count: int
+    sections: list[str] = Field(default_factory=list)
+
+
+class DocumentListResponse(BaseModel):
+    """Response listing all indexed documents."""
+    documents: list[DocumentSummary] = Field(default_factory=list)
+    total_chunks: int
+
+
+class DocumentUploadResponse(BaseModel):
+    """Response after uploading and indexing a document."""
+    status: str
+    file_name: str
+    file_hash: str
+    chunks_added: int
+    total_chunks: int
+
+
+class DocumentDeleteResponse(BaseModel):
+    """Response after deleting an indexed document."""
+    status: str
+    file_hash: str
+    deleted_chunks: int
+    total_chunks: int
